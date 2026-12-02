@@ -645,8 +645,8 @@ int main(void)
                 if (nai) {
                     int p = sc.cp.pos[0];
                     if (p >= 0 && p < 3) hud_sprite(&h_ord[p], 8, 236, 1.5f);
-                    hud_sprite(&h_pos, 8, 224, 1.0f);
-                    hud_sprite(&h_lap, 8, 252, 1.0f);
+                    hud_sprite(&h_pos, 8, 222, 1.0f);   /* labels are centred on the debug-text rows 28 and 32 that carry the numbers */
+                    hud_sprite(&h_lap, 8, 254, 1.0f);
                 }
                 if (done) hud_sprite(&h_fin, 240 - h_fin.w, 100, 2.0f);
                 if (wasted_t0) hud_sprite(&h_wasted, 240 - h_wasted.w, 90, 2.0f);
@@ -735,10 +735,10 @@ int main(void)
             }
             if (nai) {
                 int p = sc.cp.pos[0];
-                pspDebugScreenSetXY(9, 28); pspDebugScreenPrintf("%d/%d", p + 1, nai + 1);
+                pspDebugScreenSetXY(11, 28); pspDebugScreenPrintf("%d/%d", p + 1, nai + 1);
                 if (p >= 3) { pspDebugScreenSetXY(1, 30); pspDebugScreenPrintf("%dth", p + 1); }
                 int lap = mad.nlaps < sc.cp.nlaps ? mad.nlaps + 1 : sc.cp.nlaps;
-                pspDebugScreenSetXY(5, 31); pspDebugScreenPrintf("%d/%d", lap, sc.cp.nlaps);
+                pspDebugScreenSetXY(6, 32); pspDebugScreenPrintf("%d/%d", lap, sc.cp.nlaps);
             }
             if (!wasted_t0) {
                 CalloutLine cl[6]; int ncl = callout_get(cl, 6);
