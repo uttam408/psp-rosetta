@@ -222,14 +222,15 @@ int main(void)
     }
     step("pak opened: %d assets, free mem %u", pak_count(), (unsigned)sceKernelTotalFreeMemSize());
     step("audio init: %d", nfm_audio_init());
-    static HudTex h_dmg, h_pow, h_lap, h_pos, h_ord[3], h_cd[4], h_fin, h_wasted, h_cars, h_selcar, h_back, h_next, h_statb, h_statbo, h_select;
+    static HudTex h_dmg, h_pow, h_lap, h_pos, h_ord[3], h_cd[4], h_won, h_lost, h_wasted_all, h_wasted, h_cars, h_selcar, h_back, h_next, h_statb, h_statbo, h_select;
     {
         int ok = hud_load(&h_dmg, "damage") + hud_load(&h_pow, "power") + hud_load(&h_lap, "lap") + hud_load(&h_pos, "position")
                + hud_load(&h_ord[0], "1") + hud_load(&h_ord[1], "2") + hud_load(&h_ord[2], "3")
                + hud_load(&h_cd[0], "0c") + hud_load(&h_cd[1], "1c") + hud_load(&h_cd[2], "2c") + hud_load(&h_cd[3], "3c")
-               + hud_load(&h_fin, "gamefinished") + hud_load(&h_wasted, "yourwasted");
+               + hud_load(&h_won, "youwon") + hud_load(&h_lost, "youlost") + hud_load(&h_wasted_all, "youwastedem")
+               + hud_load(&h_wasted, "yourwasted");
         ok += hud_load(&h_cars, "cars") + hud_load(&h_selcar, "selectcar") + hud_load(&h_back, "back") + hud_load(&h_next, "next") + hud_load(&h_statb, "statb") + hud_load(&h_statbo, "statbo") + hud_load(&h_select, "select");
-        step("hud textures: %d/20", ok);
+        step("hud textures: %d/22", ok);
     }
     int music_stage = -1;
     for (int i = 0; i < pak_count() && g_nstages < 64; i++) {
@@ -302,6 +303,9 @@ int main(void)
     long sp_x = 0, sp_z = 0; int sp_fog = 0, sp_ang = 0, sp_ptr = 0, sp_cnt = 0;   /* stage-select orbit camera (Medium.aroundtrack) */
     int cyaw_hud = 0;
     unsigned long long wasted_t0 = 0;   /* when the player's car was destroyed (0 = intact) */
+    /* race over (xtGraphics.stat): somebody finished all laps in first place, or every opponent is wasted */
+    enum { RACE_ON, RACE_WON, RACE_LOST, RACE_WASTED_ALL } race_end = RACE_ON;
+    int end_ai = 0; unsigned long long end_t0 = 0;   /* RACE_LOST: which opponent won */
     unsigned long long cd_t0 = 0; int cd_step = -1;   /* 3-2-1-GO countdown: cars hold for 3 s, GO shows to 4 s */
     int first = 1;
     Frame f = { lowres ? 400 : W, lowres ? 225 : H, g_px };
@@ -353,7 +357,7 @@ int main(void)
                 memset(&menv, 0, sizeof menv);
                 mad_init(&mad, &menv, 0);
                 mad_reseto(&mad, car_i, &co, &sc.cp);
-                driving = true; wasted_t0 = 0; callout_reset(); g_ana = 0; pose_valid = false; tphys = sceKernelGetSystemTimeWide(); cd_t0 = tphys; cd_step = -1;
+                driving = true; wasted_t0 = 0; race_end = RACE_ON; sc.cp.haltall = false; callout_reset(); g_ana = 0; pose_valid = false; tphys = sceKernelGetSystemTimeWide(); cd_t0 = tphys; cd_step = -1;
                 step("car %s ready: %d trackers, %d checkpoints", NFM_CARS[car_i].mesh, sc.trk.n, sc.cp.n);
                 int want_ai = NFM_RACE_N - 1;
                 if (want_ai > NFM_MAXRACERS - 1) want_ai = NFM_MAXRACERS - 1;
@@ -407,9 +411,17 @@ int main(void)
 #endif
         if (edge & PSP_CTRL_SELECT) { far_pct = far_pct <= 30 ? 100 : far_pct - 20; med.far_pct = far_pct; }
         if (edge & PSP_CTRL_LTRIGGER) { lod = lod ? 0 : NFM_LOD; med.lod = lod; }   /* LOD on/off (A/B on device) */
-        if (driving && !picking && !wasted_t0 && (edge & PSP_CTRL_START)) radar_on = !radar_on;   /* the original's [S] radar toggle */
+        if (driving && !picking && !wasted_t0 && !race_end && (edge & PSP_CTRL_START)) radar_on = !radar_on;   /* the original's [S] radar toggle */
         if (driving && !picking && wasted_t0 && sceKernelGetSystemTimeWide() - wasted_t0 > 1500000 && (edge & (PSP_CTRL_CROSS | PSP_CTRL_START)))
             reload = true;   /* wasted: X/START retries the stage with a fresh, undamaged car */
+        if (driving && !picking && race_end) {   /* race over: back to stage select, on the next stage after a win */
+            unsigned long long since = sceKernelGetSystemTimeWide() - end_t0;
+            if (since > 8333000 || (since > 1500000 && (edge & (PSP_CTRL_CROSS | PSP_CTRL_START)))) {
+                if (race_end != RACE_LOST) want = 1;
+                reload = true; picking = spick = true; race_end = RACE_ON;
+                edge &= ~(PSP_CTRL_CROSS | PSP_CTRL_START);   /* don't also confirm the stage select */
+            }
+        }
         if (picking && driving && spick) {   /* stage select: the camera orbits the track; d-pad L/R browses stages, Cross/Start picks */
             if (edge & PSP_CTRL_RIGHT) want = 1;
             if (edge & PSP_CTRL_LEFT)  want = -1;
@@ -494,7 +506,7 @@ int main(void)
                         if (mad.hitmag == 0 && cd_s >= 4) sfx("carfixed", 200);   /* a repair hoop, not a stage load */
                         s_hit = 0;
                     }
-                    if (mad.dest && !wasted_t0) { wasted_t0 = sceKernelGetSystemTimeWide(); sfx("wasted", 220); }
+                    if (mad.dest && !wasted_t0 && !race_end) { wasted_t0 = sceKernelGetSystemTimeWide(); sfx("wasted", 220); }
                     else if (!mad.dest && wasted_t0) wasted_t0 = 0;        /* repaired in time */
                     int cpn = mad.env->checkpoint;
                     if (s_cp >= 0 && cpn != s_cp) sfx("checkpoint", 200);
@@ -518,6 +530,16 @@ int main(void)
                     smad[0] = mad; sco[0] = co;
                     for (int k = 0; k < nai; k++) { smad[k + 1] = ai_mad[k]; sco[k + 1] = ai_co[k]; }
                     checkpoints_checkstat(&sc.cp, smad, sco, nai + 1, 0);
+                }
+                if (!race_end && !wasted_t0 && cd_s >= 4) {
+                    if (nai && sc.cp.wasted == nai) race_end = RACE_WASTED_ALL;
+                    for (int i = 0; i <= nai && !race_end; i++) {
+                        const Mad *m = i == 0 ? &mad : &ai_mad[i - 1];
+                        if (m->clear == sc.cp.nlaps * sc.cp.nsp && (!nai || sc.cp.pos[i] == 0)) {
+                            race_end = i == 0 ? RACE_WON : RACE_LOST; end_ai = i - 1;
+                        }
+                    }
+                    if (race_end) { sc.cp.haltall = true; end_t0 = sceKernelGetSystemTimeWide(); }
                 }
                 if (trc) { step("tick1: checkstat done"); tick1_traced = true; }
                 unsigned long long dp = sceKernelGetSystemTimeWide() - tp;
@@ -608,8 +630,7 @@ int main(void)
                 hud_rect(rx + 46, 10, 70.0f * dm, 6, 0xE02020u);
                 hud_sprite(&h_pow, rx, 22, 1.0f);
                 hud_rect(rx + 46, 26, 70.0f * pw, 6, 0x20A0E0u);
-                bool done = menv.lastcheck && mad.nlaps >= sc.cp.nlaps;
-                if (!done) {
+                if (!race_end) {
                     /* next target = the (clear - nlaps*nsp)-th checkpoint with typ > 0 (see the clear test in mad_drive) */
                     int want_k = mad.clear - mad.nlaps * sc.cp.nsp + 1, seen = 0, ti = -1;
                     for (int i = 0; i < sc.cp.n; i++) if (sc.cp.typ[i] > 0 && ++seen == want_k) { ti = i; break; }
@@ -630,7 +651,7 @@ int main(void)
                         hud_arrow(ana, mad.missedcp, (frames & 4) != 0, g_px[3 * f.w + f.w / 2]);
                     }
                 }
-                if (!wasted_t0) {   /* dark plate under each call-out so the coloured debug text reads on a pale sky */
+                if (!wasted_t0 && !race_end) {   /* dark plate under each call-out so the coloured debug text reads on a pale sky */
                     CalloutLine cl[6]; int ncl = callout_get(cl, 6);
                     for (int i = 0; i < ncl; i++) {
                         int len = (int)strlen(cl[i].text); if (len > 68) len = 68;
@@ -644,11 +665,14 @@ int main(void)
                 }
                 if (nai) {
                     int p = sc.cp.pos[0];
-                    if (p >= 0 && p < 3) hud_sprite(&h_ord[p], 8, 236, 1.5f);
+                    if (p >= 0 && p < 3) hud_sprite(&h_ord[p], 8, 236, 1.0f);   /* 17 px tall: fits between the two labels */
                     hud_sprite(&h_pos, 8, 222, 1.0f);   /* labels are centred on the debug-text rows 28 and 32 that carry the numbers */
                     hud_sprite(&h_lap, 8, 254, 1.0f);
                 }
-                if (done) hud_sprite(&h_fin, 240 - h_fin.w, 100, 2.0f);
+                if (race_end) {
+                    const HudTex *et = race_end == RACE_WON ? &h_won : race_end == RACE_LOST ? &h_lost : &h_wasted_all;
+                    hud_sprite(et, 240 - et->w, 60, 2.0f);
+                }
                 if (wasted_t0) hud_sprite(&h_wasted, 240 - h_wasted.w, 90, 2.0f);
                 int cs = (int)((sceKernelGetSystemTimeWide() - cd_t0) / 1000000ull);
                 if (cs <= 3) { const HudTex *ct = &h_cd[cs == 3 ? 0 : 3 - cs]; hud_sprite(ct, 240.0f - ct->w, 100.0f, 2.0f); }
@@ -722,7 +746,7 @@ int main(void)
                 if (nai) {
                     int lap = mad.nlaps < sc.cp.nlaps ? mad.nlaps + 1 : sc.cp.nlaps;
                     pspDebugScreenSetXY(0, 2);
-                    if (menv.lastcheck && mad.nlaps >= sc.cp.nlaps) pspDebugScreenPrintf("FINISHED  pos %d/%d ", sc.cp.pos[0] + 1, nai + 1);
+                    if (race_end) pspDebugScreenPrintf("FINISHED  pos %d/%d ", sc.cp.pos[0] + 1, nai + 1);
                     else pspDebugScreenPrintf("pos %d/%d  lap %d/%d ", sc.cp.pos[0] + 1, nai + 1, lap, sc.cp.nlaps);
                 }
             }
@@ -740,7 +764,16 @@ int main(void)
                 int lap = mad.nlaps < sc.cp.nlaps ? mad.nlaps + 1 : sc.cp.nlaps;
                 pspDebugScreenSetXY(6, 32); pspDebugScreenPrintf("%d/%d", lap, sc.cp.nlaps);
             }
-            if (!wasted_t0) {
+            if (race_end) {
+                char msg[64];
+                if (race_end == RACE_WON) snprintf(msg, sizeof msg, "You finished first, nice job!");
+                else if (race_end == RACE_LOST) snprintf(msg, sizeof msg, "%s finished first, race over!", NFM_CARS[(car_i + 1 + end_ai) % 16].name);
+                else snprintf(msg, sizeof msg, "You Won, all cars have been wasted!");
+                pspDebugScreenSetTextColor(0xFFFFFFFF);
+                pspDebugScreenSetXY((68 - (int)strlen(msg)) / 2, 16); pspDebugScreenPrintf("%s", msg);
+                if (sceKernelGetSystemTimeWide() - end_t0 > 1500000) { pspDebugScreenSetXY(24, 25); pspDebugScreenPrintf("Press X to continue"); }
+            }
+            if (!wasted_t0 && !race_end) {
                 CalloutLine cl[6]; int ncl = callout_get(cl, 6);
                 for (int i = 0; i < ncl; i++) {
                     int len = (int)strlen(cl[i].text); if (len > 68) len = 68;
